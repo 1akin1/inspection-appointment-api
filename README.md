@@ -89,6 +89,8 @@ docker compose up -d db
 **Port clashes:** the Compose database is published on host port **5433** so it does not collide
 with a locally installed PostgreSQL. If something else already uses 8080, run
 `APP_HOST_PORT=8081 docker compose up` (Docker) or `PORT=8081 ./mvnw spring-boot:run` (local).
+In Windows PowerShell set the variable first: `$env:PORT=8081; ./mvnw spring-boot:run`.
+Start the database (`docker compose up -d db`) before running the API locally.
 
 ### Tests
 
