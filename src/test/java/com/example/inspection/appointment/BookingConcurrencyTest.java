@@ -28,6 +28,10 @@ import com.example.inspection.vehicle.Vehicle;
 /**
  * Many owners try to book the same 2-lane slot at the same instant. A latch releases all threads
  * together so their transactions really overlap.
+ *
+ * Before the fix (step 5a) the first test printed: succeeded=10 appointmentsInSlot=10 bookedCount=1.
+ * This class runs with optimistic locking (the default); PessimisticBookingConcurrencyTest
+ * runs the same tests with SELECT ... FOR UPDATE.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -70,6 +74,30 @@ class BookingConcurrencyTest {
         assertThat(succeeded).isEqualTo(2);
         assertThat(appointmentsInSlot).isEqualTo(2);
         assertThat(bookedCount).isEqualTo(2);
+    }
+
+    @Test
+    void doubleClickCreatesOnlyOneBooking() throws Exception {
+        // The same vehicle books 5 different slots at once: different slots never conflict on
+        // @Version, so only the partial unique index can stop the second active booking.
+        Station station = data.station(3);
+        User owner = data.owner();
+        Vehicle vehicle = data.vehicle(owner);
+        List<Callable<String>> attempts = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Slot slot = data.slot(station, Duration.ofDays(3).plusHours(i));
+            attempts.add(() -> appointmentService
+                    .book(owner.getId(), new BookAppointmentRequest(vehicle.getId(), slot.getId(), "tok_visa"))
+                    .status().name());
+        }
+
+        List<String> outcomes = runAtTheSameTime(attempts);
+
+        assertThat(outcomes).filteredOn("BOOKED"::equals).hasSize(1);
+        Integer active = jdbc.queryForObject(
+                "select count(*) from appointment where vehicle_id = ? and status = 'BOOKED'", Integer.class,
+                vehicle.getId());
+        assertThat(active).isEqualTo(1);
     }
 
     /** Starts every task, waits until all are ready, then releases them together. */

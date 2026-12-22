@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.example.inspection.common.BusinessRuleException;
 import com.example.inspection.common.NotFoundException;
+import com.example.inspection.config.BookingRules;
 import com.example.inspection.slot.dto.GenerateSlotsRequest;
 import com.example.inspection.slot.dto.SlotResponse;
 import com.example.inspection.station.Station;
@@ -26,11 +27,14 @@ public class SlotService {
 
     private final SlotRepository slotRepository;
     private final StationService stationService;
+    private final BookingRules bookingRules;
     private final Clock clock;
 
-    public SlotService(SlotRepository slotRepository, StationService stationService, Clock clock) {
+    public SlotService(SlotRepository slotRepository, StationService stationService, BookingRules bookingRules,
+            Clock clock) {
         this.slotRepository = slotRepository;
         this.stationService = stationService;
+        this.bookingRules = bookingRules;
         this.clock = clock;
     }
 
@@ -75,6 +79,14 @@ public class SlotService {
     public Slot findOrThrow(Long slotId) {
         return slotRepository.findById(slotId)
                 .orElseThrow(() -> new NotFoundException("Slot " + slotId + " not found"));
+    }
+
+    /** Loads a slot that is about to be booked, with a row lock if the pessimistic strategy is on. */
+    public Slot findForBooking(Long slotId) {
+        var slot = bookingRules.locking() == BookingRules.Locking.PESSIMISTIC
+                ? slotRepository.findByIdForUpdate(slotId)
+                : slotRepository.findById(slotId);
+        return slot.orElseThrow(() -> new NotFoundException("Slot " + slotId + " not found"));
     }
 
     public SlotResponse toResponse(Slot slot) {

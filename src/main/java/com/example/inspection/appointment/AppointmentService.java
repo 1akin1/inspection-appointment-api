@@ -7,9 +7,13 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.inspection.appointment.dto.AppointmentResponse;
 import com.example.inspection.appointment.dto.BookAppointmentRequest;
@@ -32,10 +36,13 @@ import com.example.inspection.vehicle.VehicleService;
 
 /**
  * All appointment business rules live here, not in the controller: the same rules then apply
- * whatever calls them (REST, a scheduled job, a test), and @Transactional wraps each use case.
+ * whatever calls them (REST, a scheduled job, a test), and each use case is one transaction.
  */
 @Service
 public class AppointmentService {
+
+    /** With optimistic locking, a booking that lost a race is retried this many times in total. */
+    static final int MAX_ATTEMPTS = 5;
 
     private final AppointmentRepository appointmentRepository;
     private final SlotService slotService;
@@ -46,11 +53,12 @@ public class AppointmentService {
     private final BookingRules bookingRules;
     private final InspectionRules inspectionRules;
     private final Clock clock;
+    private final TransactionTemplate tx;
 
     public AppointmentService(AppointmentRepository appointmentRepository, SlotService slotService,
             VehicleService vehicleService, InspectionRepository inspectionRepository,
             PaymentRepository paymentRepository, PaymentGateway paymentGateway, BookingRules bookingRules,
-            InspectionRules inspectionRules, Clock clock) {
+            InspectionRules inspectionRules, Clock clock, PlatformTransactionManager transactionManager) {
         this.appointmentRepository = appointmentRepository;
         this.slotService = slotService;
         this.vehicleService = vehicleService;
@@ -60,19 +68,49 @@ public class AppointmentService {
         this.bookingRules = bookingRules;
         this.inspectionRules = inspectionRules;
         this.clock = clock;
+        this.tx = new TransactionTemplate(transactionManager);
     }
 
     /**
      * Book -> take a lane in the slot -> charge. If the charge fails, PaymentFailedException
-     * (unchecked) makes Spring roll back the whole transaction: no appointment, no lane taken.
+     * (unchecked) rolls back the whole transaction: no appointment, no lane taken.
      */
-    @Transactional
     public AppointmentResponse book(Long ownerId, BookAppointmentRequest request) {
+        return inTransactionWithRetry(() -> doBook(ownerId, request));
+    }
+
+    public AppointmentResponse cancel(Long ownerId, Long appointmentId) {
+        return inTransactionWithRetry(() -> doCancel(ownerId, appointmentId));
+    }
+
+    /** Moves the booking to another slot (possibly at another station) in one transaction. */
+    public AppointmentResponse reschedule(Long ownerId, Long appointmentId, Long newSlotId) {
+        return inTransactionWithRetry(() -> doReschedule(ownerId, appointmentId, newSlotId));
+    }
+
+    /**
+     * Each attempt is a fresh transaction (TransactionTemplate), so a retry re-reads the slot and
+     * sees the winner's booking; if the slot is now full, the retry ends with a normal 409.
+     * A retry inside one transaction would not work: its stale entities would fail again.
+     */
+    private AppointmentResponse inTransactionWithRetry(Supplier<AppointmentResponse> work) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return tx.execute(status -> work.get());
+            } catch (OptimisticLockingFailureException e) {
+                if (attempt >= MAX_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private AppointmentResponse doBook(Long ownerId, BookAppointmentRequest request) {
         Vehicle vehicle = vehicleService.findOwnedOrThrow(ownerId, request.vehicleId());
         if (appointmentRepository.existsByVehicleIdAndStatus(vehicle.getId(), AppointmentStatus.BOOKED)) {
             throw new ConflictException("Vehicle " + vehicle.getPlate() + " already has an active appointment");
         }
-        Slot slot = slotService.findOrThrow(request.slotId());
+        Slot slot = slotService.findForBooking(request.slotId());
         Instant now = clock.instant();
         requireBookable(slot, now);
 
@@ -96,8 +134,7 @@ public class AppointmentService {
         return toResponse(appointment, payment, warningsFor(vehicle, slotDate));
     }
 
-    @Transactional
-    public AppointmentResponse cancel(Long ownerId, Long appointmentId) {
+    private AppointmentResponse doCancel(Long ownerId, Long appointmentId) {
         Appointment appointment = findOwnedOrThrow(ownerId, appointmentId);
         Instant now = clock.instant();
         requireChangeable(appointment, now);
@@ -112,16 +149,14 @@ public class AppointmentService {
         return toResponse(appointment, payment, List.of());
     }
 
-    /** Moves the booking to another slot (possibly at another station) in one transaction. */
-    @Transactional
-    public AppointmentResponse reschedule(Long ownerId, Long appointmentId, Long newSlotId) {
+    private AppointmentResponse doReschedule(Long ownerId, Long appointmentId, Long newSlotId) {
         Appointment appointment = findOwnedOrThrow(ownerId, appointmentId);
         Instant now = clock.instant();
         requireChangeable(appointment, now);
         if (appointment.getSlot().getId().equals(newSlotId)) {
             throw new BusinessRuleException("The appointment is already in this slot");
         }
-        Slot newSlot = slotService.findOrThrow(newSlotId);
+        Slot newSlot = slotService.findForBooking(newSlotId);
         requireBookable(newSlot, now);
 
         newSlot.book();

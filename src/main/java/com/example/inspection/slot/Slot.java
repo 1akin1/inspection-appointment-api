@@ -13,6 +13,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 @Entity
 @Table(name = "slot")
@@ -38,6 +39,10 @@ public class Slot {
     @Column(name = "booked_count", nullable = false)
     private int bookedCount;
 
+    /** Optimistic lock: incremented on every update; a stale update fails instead of overwriting. */
+    @Version
+    private long version;
+
     protected Slot() {
     }
 
@@ -56,7 +61,10 @@ public class Slot {
         return capacity - bookedCount;
     }
 
-    /** Takes one lane. Read-check-write: NOT safe when two requests do this at the same time. */
+    /**
+     * Takes one lane. On its own this read-check-write is not safe under concurrency; it is safe
+     * because of @Version (or a SELECT ... FOR UPDATE, see SlotService#findForBooking).
+     */
     public void book() {
         if (isFull()) {
             throw new IllegalStateException("Slot " + id + " is full");

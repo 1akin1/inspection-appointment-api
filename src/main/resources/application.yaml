@@ -39,3 +39,4 @@ app:
     cancellation-deadline: 2h
     standard-fee: "2500.00"
     reinspection-fee: "625.00"
+    locking: optimistic   # or pessimistic; see BookingConcurrencyTest
