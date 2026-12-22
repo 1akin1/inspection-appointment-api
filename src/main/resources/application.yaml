@@ -20,3 +20,6 @@ management:
 
 server:
   port: ${PORT:8080}
+
+app:
+  time-zone: Europe/Istanbul
