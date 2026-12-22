@@ -23,3 +23,15 @@ server:
 
 app:
   time-zone: Europe/Istanbul
+  jwt:
+    # Local development default only. Set JWT_SECRET (32+ bytes) anywhere else.
+    secret: ${JWT_SECRET:local-dev-secret-change-me-0123456789abcdef}
+    ttl: ${JWT_TTL:1h}
+    issuer: inspection-appointment-api
+  bootstrap:
+    admin-email: ${ADMIN_EMAIL:admin@example.com}
+    admin-password: ${ADMIN_PASSWORD:admin12345}
+  inspection:
+    warning-days: 30
+    validity-years: 2
+    reinspection-days: 30
