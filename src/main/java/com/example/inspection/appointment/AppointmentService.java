@@ -1,0 +1,213 @@
+package com.example.inspection.appointment;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.example.inspection.appointment.dto.AppointmentResponse;
+import com.example.inspection.appointment.dto.BookAppointmentRequest;
+import com.example.inspection.auth.AuthUser;
+import com.example.inspection.common.BusinessRuleException;
+import com.example.inspection.common.ConflictException;
+import com.example.inspection.common.NotFoundException;
+import com.example.inspection.config.BookingRules;
+import com.example.inspection.config.InspectionRules;
+import com.example.inspection.inspection.InspectionRepository;
+import com.example.inspection.payment.Payment;
+import com.example.inspection.payment.PaymentGateway;
+import com.example.inspection.payment.PaymentRepository;
+import com.example.inspection.payment.PaymentStatus;
+import com.example.inspection.slot.Slot;
+import com.example.inspection.slot.SlotService;
+import com.example.inspection.vehicle.InspectionStatus;
+import com.example.inspection.vehicle.Vehicle;
+import com.example.inspection.vehicle.VehicleService;
+
+/**
+ * All appointment business rules live here, not in the controller: the same rules then apply
+ * whatever calls them (REST, a scheduled job, a test), and @Transactional wraps each use case.
+ */
+@Service
+public class AppointmentService {
+
+    private final AppointmentRepository appointmentRepository;
+    private final SlotService slotService;
+    private final VehicleService vehicleService;
+    private final InspectionRepository inspectionRepository;
+    private final PaymentRepository paymentRepository;
+    private final PaymentGateway paymentGateway;
+    private final BookingRules bookingRules;
+    private final InspectionRules inspectionRules;
+    private final Clock clock;
+
+    public AppointmentService(AppointmentRepository appointmentRepository, SlotService slotService,
+            VehicleService vehicleService, InspectionRepository inspectionRepository,
+            PaymentRepository paymentRepository, PaymentGateway paymentGateway, BookingRules bookingRules,
+            InspectionRules inspectionRules, Clock clock) {
+        this.appointmentRepository = appointmentRepository;
+        this.slotService = slotService;
+        this.vehicleService = vehicleService;
+        this.inspectionRepository = inspectionRepository;
+        this.paymentRepository = paymentRepository;
+        this.paymentGateway = paymentGateway;
+        this.bookingRules = bookingRules;
+        this.inspectionRules = inspectionRules;
+        this.clock = clock;
+    }
+
+    /**
+     * Book -> take a lane in the slot -> charge. If the charge fails, PaymentFailedException
+     * (unchecked) makes Spring roll back the whole transaction: no appointment, no lane taken.
+     */
+    @Transactional
+    public AppointmentResponse book(Long ownerId, BookAppointmentRequest request) {
+        Vehicle vehicle = vehicleService.findOwnedOrThrow(ownerId, request.vehicleId());
+        if (appointmentRepository.existsByVehicleIdAndStatus(vehicle.getId(), AppointmentStatus.BOOKED)) {
+            throw new ConflictException("Vehicle " + vehicle.getPlate() + " already has an active appointment");
+        }
+        Slot slot = slotService.findOrThrow(request.slotId());
+        Instant now = clock.instant();
+        requireBookable(slot, now);
+
+        slot.book();
+
+        LocalDate slotDate = slot.getStartTime().atZone(clock.getZone()).toLocalDate();
+        boolean reinspection = inspectionRepository
+                .findFirstByAppointmentVehicleIdOrderByInspectedAtDesc(vehicle.getId())
+                .map(last -> last.grantsReinspectionOn(slotDate))
+                .orElse(false);
+        AppointmentType type = reinspection ? AppointmentType.REINSPECTION : AppointmentType.STANDARD;
+        BigDecimal fee = reinspection ? bookingRules.reinspectionFee() : bookingRules.standardFee();
+
+        Appointment appointment = appointmentRepository.save(new Appointment(vehicle, slot, type, fee, now));
+
+        Payment payment = null;
+        if (fee.signum() > 0) {
+            String reference = paymentGateway.charge(fee, request.cardToken());
+            payment = paymentRepository.save(new Payment(appointment, fee, reference, now));
+        }
+        return toResponse(appointment, payment, warningsFor(vehicle, slotDate));
+    }
+
+    @Transactional
+    public AppointmentResponse cancel(Long ownerId, Long appointmentId) {
+        Appointment appointment = findOwnedOrThrow(ownerId, appointmentId);
+        Instant now = clock.instant();
+        requireChangeable(appointment, now);
+
+        appointment.cancel(now);
+        appointment.getSlot().release();
+        Payment payment = paymentRepository.findByAppointmentId(appointmentId).orElse(null);
+        if (payment != null && payment.getStatus() == PaymentStatus.PAID) {
+            paymentGateway.refund(payment.getProviderReference());
+            payment.markRefunded(now);
+        }
+        return toResponse(appointment, payment, List.of());
+    }
+
+    /** Moves the booking to another slot (possibly at another station) in one transaction. */
+    @Transactional
+    public AppointmentResponse reschedule(Long ownerId, Long appointmentId, Long newSlotId) {
+        Appointment appointment = findOwnedOrThrow(ownerId, appointmentId);
+        Instant now = clock.instant();
+        requireChangeable(appointment, now);
+        if (appointment.getSlot().getId().equals(newSlotId)) {
+            throw new BusinessRuleException("The appointment is already in this slot");
+        }
+        Slot newSlot = slotService.findOrThrow(newSlotId);
+        requireBookable(newSlot, now);
+
+        newSlot.book();
+        appointment.getSlot().release();
+        appointment.moveTo(newSlot);
+
+        Payment payment = paymentRepository.findByAppointmentId(appointmentId).orElse(null);
+        LocalDate slotDate = newSlot.getStartTime().atZone(clock.getZone()).toLocalDate();
+        return toResponse(appointment, payment, warningsFor(appointment.getVehicle(), slotDate));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> listMine(Long ownerId) {
+        return appointmentRepository.findByOwner(ownerId).stream()
+                .map(a -> toResponse(a, paymentRepository.findByAppointmentId(a.getId()).orElse(null), List.of()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public AppointmentResponse getMine(Long ownerId, Long appointmentId) {
+        Appointment appointment = findOwnedOrThrow(ownerId, appointmentId);
+        return toResponse(appointment, paymentRepository.findByAppointmentId(appointmentId).orElse(null), List.of());
+    }
+
+    /** Staff: the day's appointments at their own station. Admins may ask for any station. */
+    @Transactional(readOnly = true)
+    public List<AppointmentResponse> listForStation(AuthUser user, Long requestedStationId, LocalDate date) {
+        Long stationId = user.isAdmin() ? requestedStationId : user.stationId();
+        if (stationId == null) {
+            throw new BusinessRuleException("stationId is required");
+        }
+        ZoneId zone = clock.getZone();
+        return appointmentRepository.findForStationBetween(stationId, date.atStartOfDay(zone).toInstant(),
+                        date.plusDays(1).atStartOfDay(zone).toInstant()).stream()
+                .map(a -> toResponse(a, null, List.of()))
+                .toList();
+    }
+
+    private void requireBookable(Slot slot, Instant now) {
+        if (!slot.getStartTime().isAfter(now)) {
+            throw new BusinessRuleException("This slot is in the past");
+        }
+        if (slot.isFull()) {
+            throw new ConflictException("Slot " + slot.getId() + " is full");
+        }
+    }
+
+    /** Cancellation deadline: no changes later than N hours before the appointment starts. */
+    private void requireChangeable(Appointment appointment, Instant now) {
+        if (!appointment.isBooked()) {
+            throw new BusinessRuleException("Only booked appointments can be changed");
+        }
+        Instant deadline = appointment.getSlot().getStartTime().minus(bookingRules.cancellationDeadline());
+        if (now.isAfter(deadline)) {
+            throw new BusinessRuleException("Appointments can only be changed until "
+                    + bookingRules.cancellationDeadline().toHours() + " hours before they start");
+        }
+    }
+
+    private Appointment findOwnedOrThrow(Long ownerId, Long appointmentId) {
+        return appointmentRepository.findWithDetailsById(appointmentId)
+                .filter(a -> a.getVehicle().isOwnedBy(ownerId))
+                .orElseThrow(() -> new NotFoundException("Appointment " + appointmentId + " not found"));
+    }
+
+    private List<String> warningsFor(Vehicle vehicle, LocalDate slotDate) {
+        List<String> warnings = new ArrayList<>();
+        InspectionStatus status = vehicle.inspectionStatus(LocalDate.now(clock), inspectionRules.warningDays());
+        if (status == InspectionStatus.EXPIRED) {
+            warnings.add("Inspection already expired on " + vehicle.getInspectionExpiryDate()
+                    + "; the vehicle may be fined until it passes.");
+        } else if (slotDate.isAfter(vehicle.getInspectionExpiryDate())) {
+            warnings.add("This appointment is after the inspection expiry date ("
+                    + vehicle.getInspectionExpiryDate() + "); consider an earlier slot.");
+        }
+        return warnings;
+    }
+
+    private AppointmentResponse toResponse(Appointment a, Payment payment, List<String> warnings) {
+        Slot slot = a.getSlot();
+        ZoneId zone = clock.getZone();
+        return new AppointmentResponse(a.getId(), a.getStatus(), a.getType(), a.getFee(),
+                payment == null ? null : payment.getStatus(),
+                a.getVehicle().getId(), a.getVehicle().getPlate(),
+                slot.getStation().getId(), slot.getStation().getName(), slot.getStation().getCity(),
+                slot.getId(), slot.getStartTime().atZone(zone).toOffsetDateTime(),
+                slot.getEndTime().atZone(zone).toOffsetDateTime(), warnings);
+    }
+}

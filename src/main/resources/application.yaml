@@ -35,3 +35,7 @@ app:
     warning-days: 30
     validity-years: 2
     reinspection-days: 30
+  booking:
+    cancellation-deadline: 2h
+    standard-fee: "2500.00"
+    reinspection-fee: "625.00"

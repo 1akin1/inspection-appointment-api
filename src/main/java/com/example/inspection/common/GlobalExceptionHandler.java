@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.example.inspection.payment.PaymentFailedException;
+
 /**
  * Turns exceptions into consistent JSON errors (RFC 9457 "problem details"),
  * so controllers never build error responses themselves.
@@ -35,6 +37,13 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
     public ProblemDetail handleBusinessRule(BusinessRuleException ex) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Business rule violated", ex.getMessage());
+    }
+
+    @ExceptionHandler(PaymentFailedException.class)
+    @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
+    public ProblemDetail handlePaymentFailed(PaymentFailedException ex) {
+        return problem(HttpStatus.PAYMENT_REQUIRED, "Payment failed",
+                ex.getMessage() + ". The appointment was not created.");
     }
 
     @ExceptionHandler(BadCredentialsException.class)
