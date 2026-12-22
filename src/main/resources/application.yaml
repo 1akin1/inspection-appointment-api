@@ -2,7 +2,7 @@ spring:
   application:
     name: inspection-appointment-api
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/inspection}
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/inspection}
     username: ${DB_USERNAME:app}
     password: ${DB_PASSWORD:app}
   jpa:
@@ -17,3 +17,6 @@ management:
     web:
       exposure:
         include: health,info
+
+server:
+  port: ${PORT:8080}
