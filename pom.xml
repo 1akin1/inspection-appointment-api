@@ -11,8 +11,8 @@
 	<groupId>com.example</groupId>
 	<artifactId>inspection-appointment-api</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
+	<name>inspection-appointment-api</name>
+	<description>Vehicle inspection appointment and station management API (portfolio project)</description>
 	<url/>
 	<licenses>
 		<license/>
@@ -28,6 +28,7 @@
 	</scm>
 	<properties>
 		<java.version>21</java.version>
+		<springdoc.version>3.3.0</springdoc.version>
 	</properties>
 	 <dependencies>
     <dependency>
@@ -58,6 +59,12 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc</artifactId>
+    </dependency>
+    <dependency>
+      <!-- OpenAPI spec at /v3/api-docs, Swagger UI at /swagger-ui.html -->
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+      <version>${springdoc.version}</version>
     </dependency>
     <dependency>
       <groupId>org.flywaydb</groupId>

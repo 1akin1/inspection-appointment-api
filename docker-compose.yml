@@ -24,6 +24,10 @@ services:
       DB_URL: jdbc:postgresql://db:5432/inspection
       DB_USERNAME: app
       DB_PASSWORD: app
+      # Demo values. For anything beyond local use, set these in a .env file or the environment.
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-0123456789abcdef}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin12345}
     ports:
       - "${APP_HOST_PORT:-8080}:8080"
 
