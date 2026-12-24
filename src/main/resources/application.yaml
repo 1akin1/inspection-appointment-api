@@ -11,6 +11,10 @@ spring:
     open-in-view: false
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: 10MB      # same limit as the damage detector
+      max-request-size: 11MB
 
 management:
   endpoints:
@@ -35,6 +39,13 @@ app:
     warning-days: 30
     validity-years: 2
     reinspection-days: 30
+    require-brake-test: ${REQUIRE_BRAKE_TEST:false}
+  devices:
+    # Optional services; without them the measurement endpoints answer 503 and the rest works.
+    brake-bench-url: ${BRAKE_BENCH_URL:http://localhost:8090}
+    damage-detector-url: ${DAMAGE_DETECTOR_URL:http://localhost:8000}
+    connect-timeout: 2s
+    read-timeout: 30s
   booking:
     cancellation-deadline: 2h
     standard-fee: "2500.00"

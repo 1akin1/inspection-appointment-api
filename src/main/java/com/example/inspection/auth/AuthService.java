@@ -44,6 +44,7 @@ public class AuthService {
     public TokenResponse login(LoginRequest request) {
         // Same message for "no such user" and "wrong password": do not reveal which emails exist.
         User user = userRepository.findByEmail(normalizeEmail(request.email()))
+                .filter(User::isActive)
                 .filter(u -> passwordEncoder.matches(request.password(), u.getPasswordHash()))
                 .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
         return tokenService.issue(user);

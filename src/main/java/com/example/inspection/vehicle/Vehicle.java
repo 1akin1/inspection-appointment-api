@@ -74,6 +74,14 @@ public class Vehicle {
         return owner.getId().equals(userId);
     }
 
+    public void update(String plate, String brand, String model, Integer modelYear, LocalDate inspectionExpiryDate) {
+        this.plate = plate;
+        this.brand = brand;
+        this.model = model;
+        this.modelYear = modelYear;
+        this.inspectionExpiryDate = inspectionExpiryDate;
+    }
+
     public void renewInspection(LocalDate newExpiryDate) {
         this.inspectionExpiryDate = newExpiryDate;
     }

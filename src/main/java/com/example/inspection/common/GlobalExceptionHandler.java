@@ -12,7 +12,9 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
+import com.example.inspection.measurement.DeviceUnavailableException;
 import com.example.inspection.payment.PaymentFailedException;
 
 /**
@@ -45,6 +47,19 @@ public class GlobalExceptionHandler {
     public ProblemDetail handlePaymentFailed(PaymentFailedException ex) {
         return problem(HttpStatus.PAYMENT_REQUIRED, "Payment failed",
                 ex.getMessage() + ". The appointment was not created.");
+    }
+
+    @ExceptionHandler(DeviceUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ProblemDetail handleDeviceUnavailable(DeviceUnavailableException ex) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Device unavailable",
+                ex.getMessage() + ". Nothing was saved; please retry.");
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.CONTENT_TOO_LARGE)
+    public ProblemDetail handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+        return problem(HttpStatus.CONTENT_TOO_LARGE, "Upload too large", "Photos can be up to 10 MB");
     }
 
     @ExceptionHandler(BadCredentialsException.class)

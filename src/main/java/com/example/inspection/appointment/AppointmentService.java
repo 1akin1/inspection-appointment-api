@@ -7,7 +7,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -23,7 +25,9 @@ import com.example.inspection.common.ConflictException;
 import com.example.inspection.common.NotFoundException;
 import com.example.inspection.config.BookingRules;
 import com.example.inspection.config.InspectionRules;
+import com.example.inspection.inspection.Inspection;
 import com.example.inspection.inspection.InspectionRepository;
+import com.example.inspection.inspection.InspectionResult;
 import com.example.inspection.payment.Payment;
 import com.example.inspection.payment.PaymentGateway;
 import com.example.inspection.payment.PaymentRepository;
@@ -170,15 +174,19 @@ public class AppointmentService {
 
     @Transactional(readOnly = true)
     public List<AppointmentResponse> listMine(Long ownerId) {
-        return appointmentRepository.findByOwner(ownerId).stream()
-                .map(a -> toResponse(a, paymentRepository.findByAppointmentId(a.getId()).orElse(null), List.of()))
+        List<Appointment> appointments = appointmentRepository.findByOwner(ownerId);
+        Map<Long, InspectionResult> results = resultsOf(appointments);
+        return appointments.stream()
+                .map(a -> toResponse(a, paymentRepository.findByAppointmentId(a.getId()).orElse(null),
+                        results.get(a.getId()), List.of()))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public AppointmentResponse getMine(Long ownerId, Long appointmentId) {
         Appointment appointment = findOwnedOrThrow(ownerId, appointmentId);
-        return toResponse(appointment, paymentRepository.findByAppointmentId(appointmentId).orElse(null), List.of());
+        return toResponse(appointment, paymentRepository.findByAppointmentId(appointmentId).orElse(null),
+                resultsOf(List.of(appointment)).get(appointmentId), List.of());
     }
 
     /** Staff: the day's appointments at their own station. Admins may ask for any station. */
@@ -189,10 +197,16 @@ public class AppointmentService {
             throw new BusinessRuleException("stationId is required");
         }
         ZoneId zone = clock.getZone();
-        return appointmentRepository.findForStationBetween(stationId, date.atStartOfDay(zone).toInstant(),
-                        date.plusDays(1).atStartOfDay(zone).toInstant()).stream()
-                .map(a -> toResponse(a, null, List.of()))
-                .toList();
+        List<Appointment> appointments = appointmentRepository.findForStationBetween(stationId,
+                date.atStartOfDay(zone).toInstant(), date.plusDays(1).atStartOfDay(zone).toInstant());
+        Map<Long, InspectionResult> results = resultsOf(appointments);
+        return appointments.stream().map(a -> toResponse(a, null, results.get(a.getId()), List.of())).toList();
+    }
+
+    /** One query for the whole list instead of one per appointment. */
+    private Map<Long, InspectionResult> resultsOf(List<Appointment> appointments) {
+        return inspectionRepository.findByAppointmentIdIn(appointments.stream().map(Appointment::getId).toList())
+                .stream().collect(Collectors.toMap(i -> i.getAppointment().getId(), Inspection::getResult));
     }
 
     private void requireBookable(Slot slot, Instant now) {
@@ -236,6 +250,11 @@ public class AppointmentService {
     }
 
     private AppointmentResponse toResponse(Appointment a, Payment payment, List<String> warnings) {
+        return toResponse(a, payment, null, warnings);
+    }
+
+    private AppointmentResponse toResponse(Appointment a, Payment payment, InspectionResult result,
+            List<String> warnings) {
         Slot slot = a.getSlot();
         ZoneId zone = clock.getZone();
         return new AppointmentResponse(a.getId(), a.getStatus(), a.getType(), a.getFee(),
@@ -243,6 +262,6 @@ public class AppointmentService {
                 a.getVehicle().getId(), a.getVehicle().getPlate(),
                 slot.getStation().getId(), slot.getStation().getName(), slot.getStation().getCity(),
                 slot.getId(), slot.getStartTime().atZone(zone).toOffsetDateTime(),
-                slot.getEndTime().atZone(zone).toOffsetDateTime(), warnings);
+                slot.getEndTime().atZone(zone).toOffsetDateTime(), result, warnings);
     }
 }

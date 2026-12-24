@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -40,5 +41,12 @@ public class SlotController {
     public List<SlotResponse> generate(@PathVariable Long stationId,
             @Valid @RequestBody GenerateSlotsRequest request) {
         return slotService.generate(stationId, request);
+    }
+
+    @DeleteMapping("/{slotId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void delete(@PathVariable Long stationId, @PathVariable Long slotId) {
+        slotService.delete(stationId, slotId);
     }
 }

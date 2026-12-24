@@ -43,6 +43,10 @@ public class User {
     @JoinColumn(name = "station_id")
     private Station station;
 
+    /** False: the account is kept for the records it belongs to, but cannot log in. */
+    @Column(nullable = false)
+    private boolean active = true;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -55,6 +59,21 @@ public class User {
         this.fullName = fullName;
         this.role = role;
         this.station = station;
+    }
+
+    public void update(String fullName, Role role, Station station, boolean active) {
+        this.fullName = fullName;
+        this.role = role;
+        this.station = station;
+        this.active = active;
+    }
+
+    public void changePassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
+
+    public boolean isActive() {
+        return active;
     }
 
     public Long getId() {

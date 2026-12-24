@@ -22,7 +22,7 @@ PostgreSQL 16 · Flyway · springdoc OpenAPI · JUnit 5 · Testcontainers · Doc
 - **Transactions:** a declined payment rolls back the whole booking (no appointment, no lane taken).
 - **Role-based security:** stateless JWT; `OWNER`, `STAFF` (bound to one station), `ADMIN`.
 - **Schema owned by migrations:** hand-written Flyway scripts, `ddl-auto: validate`.
-- **Tested against real PostgreSQL** with Testcontainers, 32 tests, run in CI on every push.
+- **Tested against real PostgreSQL** with Testcontainers, 60 tests, run in CI on every push.
 
 ## Architecture
 
@@ -130,19 +130,24 @@ curl -s -X POST $B/appointments -H "$J" -H "Authorization: Bearer $OWNER" \
 | GET | `/stations?city=` · `/stations/{id}` · `/stations/cities` | anyone | Browse stations / provinces |
 | POST · PUT · DELETE | `/stations` · `/stations/{id}` | admin | Manage stations and capacity |
 | GET | `/stations/{id}/slots?date=` | anyone | Free, future slots of a day |
-| POST | `/stations/{id}/slots` | admin | Generate a day's slots |
-| POST · GET | `/vehicles` · `/vehicles/{id}` | owner | Own vehicles, with inspection status and warning |
+| POST · DELETE | `/stations/{id}/slots` · `/stations/{id}/slots/{slotId}` | admin | Generate a day's slots, remove an unused one |
+| POST · GET · PUT · DELETE | `/vehicles` · `/vehicles/{id}` | owner | Own vehicles, with inspection status and warning |
 | POST · GET | `/appointments` · `/appointments/{id}` | owner | Book (and pay) / list own appointments |
 | POST | `/appointments/{id}/cancel` | owner | Cancel (refund), until the deadline |
 | POST | `/appointments/{id}/reschedule` | owner | Move to another slot, until the deadline |
 | GET | `/staff/appointments?date=` | staff, admin | The day's appointments at the staff member's station |
 | POST | `/appointments/{id}/inspection` | staff, admin | Record PASSED / FAILED |
-| POST | `/admin/users` | admin | Create staff and admin accounts |
+| GET | `/staff/brake-bench/scenarios` | staff, admin | What the simulated brake bench can measure |
+| POST | `/appointments/{id}/brake-tests` | staff, admin | Run a brake test of one axle and store it |
+| POST | `/appointments/{id}/damage-checks` | staff, admin | Analyse a damage photo and store it (assistive) |
+| GET | `/appointments/{id}/measurements` · `.../damage-checks/{checkId}/photo` | owner, staff, admin | What was measured |
+| GET | `/appointments/{id}/report` | owner, staff, admin | PDF inspection report, once a result exists |
+| POST · GET · PUT · DELETE | `/admin/users` · `/admin/users/{id}` | admin | Manage staff and admin accounts |
 
 Errors use RFC 9457 problem details:
 `400` validation · `401` not logged in / bad credentials · `402` payment declined ·
 `403` wrong role or station · `404` missing or not yours · `409` conflict (full slot, duplicate) ·
-`422` business rule (deadline passed, slot in the past...).
+`422` business rule (deadline passed, slot in the past...) · `413` photo too large · `503` measuring device offline.
 
 ## Business rules
 
@@ -154,9 +159,24 @@ Errors use RFC 9457 problem details:
 | **PASSED** renews the inspection for 2 years | `InspectionService`, `app.inspection.validity-years` |
 | **FAILED** opens a 30-day **re-inspection** window at a reduced fee (625 instead of 2500) | `Inspection#grantsReinspectionOn`, `app.booking.reinspection-fee` |
 | Vehicles show `VALID` / `EXPIRING_SOON` (30 days) / `EXPIRED`, bookings carry warnings | `Vehicle#inspectionStatus` |
+| **PASSED** is refused while the latest brake test of an axle is FAIL or INVALID; with `REQUIRE_BRAKE_TEST=true` both axles must be tested | `InspectionService#requireBrakesAllowPassing` |
+| Records with history are not deleted: vehicles with appointments, used slots, staff who recorded results (deactivate instead) | services + foreign keys |
+| Plate and expiry date are fixed after a vehicle's first booking | `VehicleService#update` |
+| Admins cannot delete, demote or deactivate themselves | `UserService` |
 | Staff only see and inspect their own station's appointments | `InspectionService`, `AppointmentService#listForStation` |
 
 All numbers are configuration (`application.yaml`), not code.
+
+## Measuring devices (optional)
+
+The brake bench and the damage detector are separate services, set with `BRAKE_BENCH_URL` and
+`DAMAGE_DETECTOR_URL`. Without them the measurement endpoints answer `503` and everything else works.
+[vehicle-inspection-system](https://github.com/1akin1/vehicle-inspection-system) starts all of them
+together with a web panel.
+
+The PDF report (OpenPDF) is created on request and not stored: nothing can be measured after the
+result, so there is no second copy that could differ from the data. Its fonts are embedded because
+the standard PDF fonts have no Turkish letters.
 
 ## The concurrency problem, and how it was fixed
 
@@ -244,7 +264,8 @@ runs the same tests with the pessimistic strategy.
   rolled back if the commit fails afterwards. A production design would reserve the lane, charge,
   then confirm (with an outbox or idempotency keys). The simulated gateway makes this acceptable here.
 - Changing a station's capacity does not resize slots that already exist.
-- No refresh tokens or token revocation; no rate limiting on login.
+- No refresh tokens or token revocation: a deactivated or moved staff member keeps the old rights until
+  the token expires (up to 1 h); no rate limiting on login.
 - Slot generation is manual (per day); there are no opening-hours calendars or holidays.
 - All stations are assumed to be in one time zone (`Europe/Istanbul`, configurable).
 

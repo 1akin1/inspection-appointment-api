@@ -8,6 +8,8 @@ import java.util.Locale;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.example.inspection.appointment.AppointmentRepository;
+import com.example.inspection.common.BusinessRuleException;
 import com.example.inspection.common.ConflictException;
 import com.example.inspection.common.NotFoundException;
 import com.example.inspection.config.InspectionRules;
@@ -20,13 +22,15 @@ import com.example.inspection.vehicle.dto.VehicleResponse;
 public class VehicleService {
 
     private final VehicleRepository vehicleRepository;
+    private final AppointmentRepository appointmentRepository;
     private final UserService userService;
     private final InspectionRules rules;
     private final Clock clock;
 
-    public VehicleService(VehicleRepository vehicleRepository, UserService userService,
-            InspectionRules rules, Clock clock) {
+    public VehicleService(VehicleRepository vehicleRepository, AppointmentRepository appointmentRepository,
+            UserService userService, InspectionRules rules, Clock clock) {
         this.vehicleRepository = vehicleRepository;
+        this.appointmentRepository = appointmentRepository;
         this.userService = userService;
         this.rules = rules;
         this.clock = clock;
@@ -35,12 +39,48 @@ public class VehicleService {
     @Transactional
     public VehicleResponse add(Long ownerId, VehicleRequest request) {
         String plate = normalizePlate(request.plate());
-        if (vehicleRepository.existsByPlate(plate)) {
-            throw new ConflictException("Plate " + plate + " is already registered");
-        }
+        requireFreePlate(plate);
         Vehicle vehicle = new Vehicle(userService.findOrThrow(ownerId), plate, trimToNull(request.brand()),
                 trimToNull(request.model()), request.modelYear(), request.inspectionExpiryDate());
         return toResponse(vehicleRepository.save(vehicle));
+    }
+
+    /**
+     * Plate and expiry date can be corrected only until the first booking. Afterwards they belong to
+     * an inspection history, and an owner must not be able to extend the inspection by typing a date.
+     */
+    @Transactional
+    public VehicleResponse update(Long ownerId, Long vehicleId, VehicleRequest request) {
+        Vehicle vehicle = findOwnedOrThrow(ownerId, vehicleId);
+        String plate = normalizePlate(request.plate());
+        boolean samePlate = plate.equals(vehicle.getPlate());
+        if ((!samePlate || !request.inspectionExpiryDate().equals(vehicle.getInspectionExpiryDate()))
+                && appointmentRepository.existsByVehicleId(vehicleId)) {
+            throw new BusinessRuleException(
+                    "Plate and inspection expiry date cannot be changed once the vehicle has an appointment");
+        }
+        if (!samePlate) {
+            requireFreePlate(plate);
+        }
+        vehicle.update(plate, trimToNull(request.brand()), trimToNull(request.model()), request.modelYear(),
+                request.inspectionExpiryDate());
+        return toResponse(vehicle);
+    }
+
+    @Transactional
+    public void delete(Long ownerId, Long vehicleId) {
+        Vehicle vehicle = findOwnedOrThrow(ownerId, vehicleId);
+        if (appointmentRepository.existsByVehicleId(vehicleId)) {
+            throw new ConflictException("Vehicle " + vehicle.getPlate()
+                    + " has appointments; its history must be kept, so it cannot be deleted");
+        }
+        vehicleRepository.delete(vehicle);
+    }
+
+    private void requireFreePlate(String plate) {
+        if (vehicleRepository.existsByPlate(plate)) {
+            throw new ConflictException("Plate " + plate + " is already registered");
+        }
     }
 
     public List<VehicleResponse> listMine(Long ownerId) {

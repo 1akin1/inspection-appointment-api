@@ -28,6 +28,7 @@
 	</scm>
 	<properties>
 		<java.version>21</java.version>
+		<openpdf.version>3.0.8</openpdf.version>
 		<springdoc.version>3.3.0</springdoc.version>
 	</properties>
 	 <dependencies>
@@ -65,6 +66,18 @@
       <groupId>org.springdoc</groupId>
       <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
       <version>${springdoc.version}</version>
+    </dependency>
+    <dependency>
+      <!-- PDF inspection report. 4.x needs Java 25. -->
+      <groupId>com.github.librepdf</groupId>
+      <artifactId>openpdf</artifactId>
+      <version>${openpdf.version}</version>
+    </dependency>
+    <dependency>
+      <!-- Liberation fonts to embed: the built-in PDF fonts lack Turkish letters -->
+      <groupId>com.github.librepdf</groupId>
+      <artifactId>openpdf-fonts-extra</artifactId>
+      <version>${openpdf.version}</version>
     </dependency>
     <dependency>
       <groupId>org.flywaydb</groupId>

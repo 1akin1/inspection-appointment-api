@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.example.inspection.appointment.AppointmentStatus;
 import com.example.inspection.appointment.AppointmentType;
+import com.example.inspection.inspection.InspectionResult;
 import com.example.inspection.payment.PaymentStatus;
 
 public record AppointmentResponse(
@@ -22,5 +23,6 @@ public record AppointmentResponse(
         Long slotId,
         OffsetDateTime startTime,
         OffsetDateTime endTime,
+        InspectionResult result,
         List<String> warnings) {
 }

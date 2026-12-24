@@ -27,5 +27,7 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
     @EntityGraph(attributePaths = {"slot", "slot.station", "vehicle", "vehicle.owner"})
     Optional<Appointment> findWithDetailsById(Long id);
 
+    boolean existsByVehicleId(Long vehicleId);
+
     boolean existsByVehicleIdAndStatus(Long vehicleId, AppointmentStatus status);
 }

@@ -3,15 +3,19 @@ package com.example.inspection.vehicle;
 import java.net.URI;
 import java.util.List;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.inspection.auth.AuthUser;
@@ -46,5 +50,17 @@ public class VehicleController {
     @GetMapping("/{id}")
     public VehicleResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
         return vehicleService.getMine(AuthUser.from(jwt).id(), id);
+    }
+
+    @PutMapping("/{id}")
+    public VehicleResponse update(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id,
+            @Valid @RequestBody VehicleRequest request) {
+        return vehicleService.update(AuthUser.from(jwt).id(), id, request);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+        vehicleService.delete(AuthUser.from(jwt).id(), id);
     }
 }

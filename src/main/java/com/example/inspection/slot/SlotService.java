@@ -10,10 +10,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.inspection.common.BusinessRuleException;
+import com.example.inspection.common.ConflictException;
 import com.example.inspection.common.NotFoundException;
 import com.example.inspection.config.BookingRules;
 import com.example.inspection.slot.dto.GenerateSlotsRequest;
@@ -74,6 +76,21 @@ public class SlotService {
             start = end;
         }
         return slotRepository.saveAll(created).stream().map(this::toResponse).toList();
+    }
+
+    /** Only slots nobody ever booked; the foreign key of the appointments is the guarantee. */
+    @Transactional
+    public void delete(Long stationId, Long slotId) {
+        Slot slot = findOrThrow(slotId);
+        if (!slot.getStation().getId().equals(stationId)) {
+            throw new NotFoundException("Slot " + slotId + " not found");
+        }
+        slotRepository.delete(slot);
+        try {
+            slotRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("This slot has or had appointments and cannot be deleted");
+        }
     }
 
     public Slot findOrThrow(Long slotId) {
